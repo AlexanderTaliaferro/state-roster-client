@@ -2,7 +2,7 @@
 // Every request the console makes goes through here, to relative /api/... paths that Vite forwards to the API.
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { httpLog } from '../common/utils/logging';
-import type { Job, Ruleset, SampleResult, SaveRuleset, StartJob, TryRuleset } from './apiTypes';
+import type { Job, PreviewData, RowFilter, Ruleset, SampleResult, SaveRuleset, StartJob, TargetColumnMapping, TryRuleset } from './apiTypes';
 
 async function get<T> (path: string): Promise<T> {
   httpLog(`HTTP GET /api${path}`);
@@ -90,4 +90,28 @@ export async function updateRuleset (rulesetId: number, request: SaveRuleset): P
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
   return body;
+}
+
+/** Sends a POST. Rejects with the API's reason when the request is refused. */
+export async function post<T> (path: string, request: unknown): Promise<T> {
+  httpLog(`HTTP POST /api${path}`, request);
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+  });
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
+  return body;
+}
+
+/** Runs a mapping, saved or not, over a page of one of a retrieve's tables. Refetches whenever the mapping or its filters change. */
+export function usePreview (columns: TargetColumnMapping[] | null, captureId: number, table: string, offset: number, limit: number, filters: RowFilter[] = []) {
+  const request = { columns, filters, captureId, table, offset, limit };
+  return useQuery<PreviewData, Error>({
+    queryKey: ['preview', request],
+    queryFn: () => post<PreviewData>('/preview', request),
+    placeholderData: keepPreviousData,
+    enabled: columns !== null && table !== '',
+  });
 }
