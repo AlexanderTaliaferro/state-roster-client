@@ -2,7 +2,7 @@
 // Every request the console makes goes through here, to relative /api/... paths that Vite forwards to the API.
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { httpLog } from '../common/utils/logging';
-import type { Job, RegionUrl, SaveUrl, StartJob } from './apiTypes';
+import type { Job, RegionUrl, Ruleset, SampleResult, SaveRuleset, SaveUrl, StartJob, TryRuleset } from './apiTypes';
 
 async function get<T> (path: string): Promise<T> {
   httpLog(`HTTP GET /api${path}`);
@@ -52,3 +52,15 @@ export const deleteUrl = (urlId: number, editedBy: string) => send<null>('DELETE
 
 /** Makes an earlier version current again, as a new version. */
 export const revertUrl = (urlId: number, versionId: number, editedBy: string) => send<RegionUrl>('POST', `/urls/${urlId}/revert`, { versionId, editedBy });
+
+/** Runs steps over each sample on its own, returning a result per sample. */
+export const tryRuleset = async (request: TryRuleset) => (await send<{ results: SampleResult[] }>('POST', '/rulesets/try', request)).results;
+
+/** Saves a new ruleset. */
+export const createRuleset = (request: SaveRuleset) => send<Ruleset>('POST', '/rulesets', request);
+
+/** Activates or deactivates (archives) a saved ruleset. */
+export const setRulesetActive = (rulesetId: number, isActive: boolean) => send<Ruleset>('PUT', `/rulesets/${rulesetId}/active`, { isActive });
+
+/** Replaces a saved ruleset's name, description and steps. */
+export const updateRuleset = (rulesetId: number, request: SaveRuleset) => send<Ruleset>('PUT', `/rulesets/${rulesetId}`, request);

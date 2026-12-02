@@ -93,3 +93,15 @@ export interface StateUrls { urls: RegionUrl[]; counties: string[] }
 export interface SaveUrl {
   stateCode: string; counties: string[]; city: string | null; url: string; urlType: UrlType; editedBy: string;
 }
+
+export interface TransformParam { name: string; required: boolean; default: string | null }
+export interface TransformKind { name: string; summary: string; params: TransformParam[] }
+export interface TransformStep { kind: string; params: Record<string, string> }
+export interface Ruleset {
+  rulesetId: number; name: string; description: string | null; isActive: boolean; steps: TransformStep[];
+  createdAt: string; updatedAt: string;
+}
+export interface RulesetSummary { rulesetId: number; name: string; isActive: boolean }
+export interface SaveRuleset { name: string; description: string | null; steps: TransformStep[] }
+export interface TryRuleset { steps: TransformStep[]; samples: string[] }
+export interface SampleResult { value: string | null; error: string | null }
