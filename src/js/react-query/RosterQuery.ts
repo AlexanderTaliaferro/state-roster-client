@@ -1,12 +1,21 @@
 // RosterQuery.ts
 // Every request the console makes goes through here, to relative /api/... paths that Vite forwards to the API.
+// The API answers 401 to anyone not signed in, and any 401 shows the sign-in form again.
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { httpLog } from '../common/utils/logging';
-import type { Job, PreviewData, RowFilter, Ruleset, SampleResult, SaveRuleset, StartJob, TargetColumnMapping, TryRuleset } from './apiTypes';
+import type { Job, Me, PreviewData, RegionUrl, RowFilter, Ruleset, SampleResult, SaveRuleset, SaveUrl, StartJob, TargetColumnMapping, TryRuleset } from './apiTypes';
+import queryClient from './queryClient';
+
+const ME = ['/me'];
+
+function signedOut () {
+  queryClient.setQueryData(ME, null);
+}
 
 async function get<T> (path: string): Promise<T> {
   httpLog(`HTTP GET /api${path}`);
   const response = await fetch(`/api${path}`);
+  if (response.status === 401) signedOut();
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.error ?? `The API answered ${response.status} for ${path}. Is it running? dotnet run --project src/StateBallot.Api`);
@@ -27,83 +36,73 @@ export function useApi<T> (path: string, refetch?: number | ((data: T | undefine
 /** Where a fetch's saved payload is served, exactly as the source sent it. Opened as a page, not fetched. */
 export const payloadUrl = (captureId: number, seq: number) => `/api/captures/${captureId}/fetches/${seq}/payload`;
 
+/** Sends a change. Rejects with the API's reason when the request is refused. */
+async function send<T> (method: string, path: string, body?: unknown): Promise<T> {
+  httpLog(`HTTP ${method} /api${path}`, body);
+  const response = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const answer = await response.json().catch(() => null);
+  if (response.status === 401 && path !== '/login') signedOut();
+  if (!response.ok) throw new Error(answer?.error ?? `The API answered ${response.status}.`);
+  return answer;
+}
+
 /** Queues a run. Rejects with the API's reason when the request is refused. */
-export async function startJob (request: StartJob): Promise<Job> {
-  httpLog('HTTP POST /api/jobs', request);
-  const response = await fetch('/api/jobs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+export const startJob = (request: StartJob) => send<Job>('POST', '/jobs', request);
+
+/** Adds a URL when urlId is null, otherwise saves a new version of it. */
+export const saveUrl = (urlId: number | null, request: SaveUrl) => (urlId === null ?
+  send<RegionUrl>('POST', `/states/${request.stateCode}/urls`, request) :
+  send<RegionUrl>('PUT', `/urls/${urlId}`, request));
+
+export const deleteUrl = (urlId: number) => send<null>('DELETE', `/urls/${urlId}`);
+
+/** Makes an earlier version current again, as a new version. */
+export const revertUrl = (urlId: number, versionId: number) => send<RegionUrl>('POST', `/urls/${urlId}/revert`, { versionId });
+
+/** Who is signed in, or null when no one is. */
+export function useMe () {
+  return useQuery<Me | null, Error>({
+    queryKey: ME,
+    queryFn: async () => {
+      const response = await fetch('/api/me');
+      if (response.status === 401) return null;
+      if (!response.ok) throw new Error(`The API answered ${response.status} for /me. Is it running? dotnet run --project src/StateBallot.Api`);
+      return response.json();
+    },
   });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body;
 }
 
-/** Runs steps over each sample on its own, returning a result per sample. Rejects with the API's reason when the request is refused. */
-export async function tryRuleset (request: TryRuleset): Promise<SampleResult[]> {
-  httpLog('HTTP POST /api/rulesets/try', request);
-  const response = await fetch('/api/rulesets/try', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body.results;
+/** Signs in. Rejects with the API's reason when the user name or password is refused. */
+export async function signIn (userName: string, password: string) {
+  queryClient.setQueryData(ME, await send<Me>('POST', '/login', { userName, password }));
 }
 
-/** Saves a new ruleset. Rejects with the API's reason when the request is refused. */
-export async function createRuleset (request: SaveRuleset): Promise<Ruleset> {
-  httpLog('HTTP POST /api/rulesets', request);
-  const response = await fetch('/api/rulesets', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body;
+/** Signs out and forgets everything this browser loaded while signed in. */
+export async function signOut () {
+  await send<null>('POST', '/logout');
+  // Clearing the whole cache would also drop the query App watches for who is signed in, so App would never see the sign-out.
+  signedOut();
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== ME[0] });
 }
 
-/** Activates or deactivates (archives) a saved ruleset. Rejects with the API's reason when the request is refused. */
-export async function setRulesetActive (rulesetId: number, isActive: boolean): Promise<Ruleset> {
-  httpLog(`HTTP PUT /api/rulesets/${rulesetId}/active`, { isActive });
-  const response = await fetch(`/api/rulesets/${rulesetId}/active`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ isActive }),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body;
-}
+/** Runs steps over each sample on its own, returning a result per sample. */
+export const tryRuleset = async (request: TryRuleset) => (await send<{ results: SampleResult[] }>('POST', '/rulesets/try', request)).results;
 
-/** Replaces a saved ruleset's name, description and steps. Rejects with the API's reason when the request is refused. */
-export async function updateRuleset (rulesetId: number, request: SaveRuleset): Promise<Ruleset> {
-  httpLog(`HTTP PUT /api/rulesets/${rulesetId}`, request);
-  const response = await fetch(`/api/rulesets/${rulesetId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body;
-}
+/** Saves a new ruleset. */
+export const createRuleset = (request: SaveRuleset) => send<Ruleset>('POST', '/rulesets', request);
+
+/** Activates or deactivates (archives) a saved ruleset. */
+export const setRulesetActive = (rulesetId: number, isActive: boolean) => send<Ruleset>('PUT', `/rulesets/${rulesetId}/active`, { isActive });
+
+/** Replaces a saved ruleset's name, description and steps. */
+export const updateRuleset = (rulesetId: number, request: SaveRuleset) => send<Ruleset>('PUT', `/rulesets/${rulesetId}`, request);
 
 /** Sends a POST. Rejects with the API's reason when the request is refused. */
-export async function post<T> (path: string, request: unknown): Promise<T> {
-  httpLog(`HTTP POST /api${path}`, request);
-  const response = await fetch(`/api${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
-  });
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error ?? `The API answered ${response.status}.`);
-  return body;
-}
+export const post = <T, >(path: string, request: unknown) => send<T>('POST', path, request);
 
 /** Runs a mapping, saved or not, over a page of one of a retrieve's tables. Refetches whenever the mapping or its filters change. */
 export function usePreview (columns: TargetColumnMapping[] | null, captureId: number, table: string, offset: number, limit: number, filters: RowFilter[] = []) {

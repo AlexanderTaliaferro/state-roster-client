@@ -1,4 +1,4 @@
-import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useSyncExternalStore } from 'react';
 import { renderLog } from '../../common/utils/logging';
 // Type-only, so the dialogs stay out of the main bundle.
 import type { RulesetPreset } from '../Rulesets/RulesetDialog';
@@ -20,13 +20,14 @@ interface ModalsState {
   rulesetPreset: RulesetPreset;
 }
 
-let state: ModalsState = {
+const closed: ModalsState = {
   showStartRunModal: false,
   startRunPreset: {},
   showFindRulesetModal: false,
   showRulesetModal: false,
   rulesetPreset: {},
 };
+let state = closed;
 const listeners = new Set<() => void>();
 
 // A new object each time, so React sees the change.
@@ -56,6 +57,8 @@ export function setShowRulesetModal (show: boolean, preset: RulesetPreset = {}) 
 export default function AppModals () {
   renderLog('AppModals');
   const modals = useSyncExternalStore(subscribe, () => state);
+  // App drops AppModals while the sign-in form shows. Without this, a dialog open at sign-out would come back, empty, after the next sign-in.
+  useEffect(() => () => update(closed), []);
 
   return (
     <Suspense fallback={null}>
